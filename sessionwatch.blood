@@ -1,0 +1,95 @@
+/// Watches one terminal session: tells when a long command finished and whether a connection
+/// that ended is worth reopening. No clock and no IO: every call takes the time in nanoseconds.
+namespace sessionwatch
+
+const SECOND: u64 = 1000000000
+
+/// Output must keep coming for at least this long to count as a long command.
+pub const LONG_RUN: u64 = 10000000000
+/// Silence after which the output is considered finished.
+pub const QUIET: u64 = 2500000000
+/// How long a session must have lived, with somebody typing in it, to count as connected.
+pub const CONNECTED_AFTER: u64 = 30000000000
+/// Attempts before giving up.
+pub const MAX_TRIES: u64 = 3
+
+@derive(Copy, Eq, Show)
+pub struct Watch {
+    started: u64
+    last_output: u64
+    /// When the current stretch of output began.
+    busy_since: Option<u64>
+    typed: bool
+}
+
+pub fn Watch.new(now: u64) -> Watch {
+    Watch { started: now, last_output: now, busy_since: .None, typed: false }
+}
+
+/// The session printed something.
+pub fn Watch.output(mut w: Watch, now: u64) {
+    w.last_output = now
+    if w.busy_since is .None {
+        w.busy_since = .Some(now)
+    }
+}
+
+/// Somebody typed in the session.
+pub fn Watch.input(mut w: Watch) {
+    w.typed = true
+}
+
+pub fn Watch.is_busy(w: Watch) -> bool {
+    w.busy_since is .Some(_)
+}
+
+/// Call it regularly. How long the output ran, once, when a long run has just gone quiet.
+pub fn Watch.finished(mut w: Watch, now: u64) -> Option<u64> {
+    let began = w.busy_since?
+    if now < w.last_output + QUIET {
+        return .None
+    }
+    w.busy_since = .None
+    let ran = w.last_output - began
+    if ran >= LONG_RUN { .Some(ran) } else { .None }
+}
+
+/// When `finished` next has something to decide.
+pub fn Watch.deadline(w: Watch) -> Option<u64> {
+    if w.busy_since is .Some(_) { .Some(w.last_output + QUIET) } else { .None }
+}
+
+/// Whether the session was really in use: `ssh` does not say when it has connected, so an
+/// unattended password prompt must not look like a connection.
+pub fn Watch.was_connected(w: Watch, now: u64) -> bool {
+    w.typed && now >= w.started + CONNECTED_AFTER
+}
+
+/// Whether `ssh` ended with `code` because the connection failed. It uses 255 for its own
+/// errors; any other code is the one of the remote shell, so the user left.
+pub fn is_drop(code: i64) -> bool { code == 255 }
+
+/// How long to wait before the next attempt after `tries` failed ones; `.None` to give up.
+pub fn retry_delay(tries: u64) -> Option<u64> {
+    if tries == 0 {
+        .Some(2 * SECOND)
+    } else if tries == 1 {
+        .Some(5 * SECOND)
+    } else if tries == 2 {
+        .Some(12 * SECOND)
+    } else {
+        .None
+    }
+}
+
+/// `42 s`, `1 min 5 s`, `1 h 2 min`.
+pub fn human(ns: u64) -> str {
+    let s = ns / SECOND
+    if s < 60 {
+        "$s s"
+    } else if s < 3600 {
+        "${s / 60} min ${s % 60} s"
+    } else {
+        "${s / 3600} h ${s % 3600 / 60} min"
+    }
+}

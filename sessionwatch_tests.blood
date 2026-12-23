@@ -1,0 +1,65 @@
+namespace sessionwatch
+
+test "a long run is reported once when it goes quiet" {
+    let w = Watch.new(0)
+    for i in 1..=12 {
+        w.output(i * SECOND)
+        assert w.finished(i * SECOND) is .None
+    }
+    assert w.is_busy()
+    assert w.finished(13 * SECOND) is .None
+    assert w.deadline() == .Some(12 * SECOND + QUIET)
+    assert w.finished(15 * SECOND) == .Some(11 * SECOND)
+    assert w.finished(20 * SECOND) is .None
+    assert !w.is_busy()
+    assert w.deadline() is .None
+}
+
+test "short bursts are ignored" {
+    let w = Watch.new(0)
+    w.output(SECOND)
+    w.output(3 * SECOND)
+    assert w.finished(9 * SECOND) is .None
+    assert !w.is_busy()
+}
+
+test "a pause longer than quiet splits runs" {
+    let w = Watch.new(0)
+    for i in 1..=6 {
+        w.output(i * SECOND)
+    }
+    assert w.finished(10 * SECOND) is .None
+    for i in 12..=25 {
+        w.output(i * SECOND)
+    }
+    assert w.finished(30 * SECOND) == .Some(13 * SECOND)
+}
+
+test "only a session somebody used counts as connected" {
+    let w = Watch.new(100 * SECOND)
+    // A password prompt nobody answered.
+    assert !w.was_connected(300 * SECOND)
+    w.input()
+    assert !w.was_connected(110 * SECOND)
+    assert w.was_connected(130 * SECOND)
+}
+
+test "leaving is not a drop" {
+    assert is_drop(255)
+    assert !is_drop(0)
+    assert !is_drop(130)
+    assert !is_drop(-1)
+}
+
+test "attempts wait longer and then stop" {
+    assert retry_delay(0) == .Some(2 * SECOND)
+    assert retry_delay(1) == .Some(5 * SECOND)
+    assert retry_delay(2) == .Some(12 * SECOND)
+    assert retry_delay(MAX_TRIES) is .None
+}
+
+test "durations read naturally" {
+    assert human(42 * SECOND) == "42 s"
+    assert human(65 * SECOND) == "1 min 5 s"
+    assert human(3720 * SECOND) == "1 h 2 min"
+}

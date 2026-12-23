@@ -1,0 +1,5 @@
+/// Watching terminal sessions: long commands that finished and connections worth reopening.
+Package {
+    name: "sessionwatch"
+    src: "."
+}
